@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app._utils import cleanup_process, get_granian_path
+from app.exec._utils import cleanup_process, get_granian_path
 from reflex.istate.manager import reset_disk_state_manager
 from reflex.reflex import _skip_compile
 from reflex.utils.prerequisites import get_and_validate_app
