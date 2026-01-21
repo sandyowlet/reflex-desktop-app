@@ -1,22 +1,7 @@
-import os
-import subprocess
-import sys
-from http.server import HTTPServer, SimpleHTTPRequestHandler
-from importlib import reload
-from multiprocessing import Event, Process, freeze_support, set_executable
-from pathlib import Path
-from typing import cast
-
+# ruff: noqa: E402
 import reflex.config as config
 import reflex.utils.exec as reflex_exec
 import reflex.utils.prerequisites as prerequisites
-import webview
-from dotenv import load_dotenv
-
-PYINSTALLER_DIR: str | None = getattr(sys, "_MEIPASS", None)
-WINDOW_TITLE = "My App"
-WINDOW_WIDTH = 800
-WINDOW_HEIGHT = 600
 
 ori_get_config = config.get_config
 
@@ -35,7 +20,7 @@ def get_app_file():
 
 
 # Import rxconfig to ensure it is loaded
-import rxconfig  # noqa: E402
+import rxconfig
 
 # Override prerequisites.assert_in_reflex_dir to avoid RuntimeError `rxconfig.py` not found
 prerequisites.assert_in_reflex_dir = lambda: None
@@ -46,82 +31,76 @@ config.get_config = get_config
 # Override reflex_exec.get_app_file to avoid module not found error
 reflex_exec.get_app_file = get_app_file
 
-from app.run_backend import run_backend  # noqa: E402
 
+import os
+import sys
+from importlib import reload
+from multiprocessing import Event, Process, freeze_support, set_executable
 
-def resolve_path(relative_path: str, base: Path | str = ".") -> Path:
-    if PYINSTALLER_DIR:
-        return Path(PYINSTALLER_DIR) / relative_path
-    return Path(base) / relative_path
+from dotenv import load_dotenv
 
-
-class Handler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, **kwargs):
-        directory = resolve_path("static")
-        if not (directory / "index.html").exists():
-            raise FileNotFoundError(f"Index file not found in {directory / 'index.html'}")
-        super().__init__(*args, directory=directory, **kwargs)
-
-
-def run_frontend(stop_event):
-    try:
-        FRONTEND_PORT = int(cast("str", os.environ.get("REFLEX_FRONTEND_PORT")))
-        server = HTTPServer(("localhost", FRONTEND_PORT), Handler)
-        server.serve_forever()
-    except Exception as e:
-        print(f"Error running frontend: {e}")
-        stop_event.set()
-
-
-def run_pywebview(stop_event):
-    def on_closed():
-        stop_event.set()
-
-    try:
-        FRONTEND_PORT = int(cast("str", os.environ.get("REFLEX_FRONTEND_PORT")))
-        PYWEBVIEW_DEBUG = cast("str", os.environ.get("PYWEBVIEW_DEBUG")).lower() == "true"
-
-        window = webview.create_window(
-            WINDOW_TITLE,
-            f"http://localhost:{FRONTEND_PORT}",
-            width=WINDOW_WIDTH,
-            height=WINDOW_HEIGHT,
-        )
-        if window is not None:
-            window.events.closed += on_closed
-        else:
-            raise ValueError("Failed to create window")  # noqa: TRY301
-
-        webview.start(debug=PYWEBVIEW_DEBUG)
-
-    except Exception as e:
-        print(f"Error running pywebview window: {e}")
-        stop_event.set()
-
-
-def cleanup_process(process: subprocess.Popen, timeout: int = 5) -> None:
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
+from app.exec._utils import resolve_path
+from app.exec.run_backend import run_backend
+from app.exec.run_frontend import run_frontend
+from app.exec.run_pywebview import run_pywebview
 
 
 def run():
+    # Freeze support for multiprocessing
     freeze_support()
     if getattr(sys, "frozen", False):
         set_executable(sys.executable)
 
+    # Load environment variables
+    DOTENV_PATH = resolve_path(".env.prod")
+    success = load_dotenv(DOTENV_PATH)
+    if not success:
+        raise ValueError("Failed to load .env.prod")
+
+    # Reload rxconfig to ensure environment variables are loaded
     reload(rxconfig)
     reflex_config = get_config()
 
-    stop_event = Event()
-    frontend_process = Process(target=run_frontend, args=(stop_event,))
-    pywebview_process = Process(target=run_pywebview, args=(stop_event,))
+    # Get config values
+    frontend_port = reflex_config.frontend_port
+    if frontend_port is None:
+        raise ValueError("Frontend port is not set")
 
-    backend_process = run_backend(reflex_config)
+    app_module_import = reflex_config.app_module_import
+    if app_module_import is None:
+        raise ValueError("App module import is not set")
+
+    backend_port = reflex_config.backend_port
+    if backend_port is None:
+        raise ValueError("Backend port is not set")
+
+    loglevel = reflex_config.loglevel.value
+    if loglevel is None:
+        raise ValueError("Log level is not set")
+    if loglevel == "default":
+        loglevel = "info"
+
+    debug = os.environ.get("PYWEBVIEW_DEBUG", "false").lower() == "true"
+
+    # Create event for stopping the application
+    stop_event = Event()
+
+    frontend_process = Process(
+        target=run_frontend,
+        args=("127.0.0.1", frontend_port, stop_event),
+    )
+    pywebview_process = Process(
+        target=run_pywebview,
+        args=("127.0.0.1", frontend_port, debug, stop_event),
+    )
+
+    backend_cleanup = run_backend(
+        app_module_import,
+        "127.0.0.1",
+        backend_port,
+        loglevel,
+    )
+
     frontend_process.start()
     pywebview_process.start()
 
@@ -130,13 +109,13 @@ def run():
     except KeyboardInterrupt:
         print("Keyboard interrupted")
     finally:
-        cleanup_process(backend_process)
-        if frontend_process.is_alive():
-            frontend_process.terminate()
-            frontend_process.join(timeout=5)
+        backend_cleanup()
         if pywebview_process.is_alive():
             pywebview_process.terminate()
-            pywebview_process.join(timeout=5)
+        if frontend_process.is_alive():
+            frontend_process.terminate()
+        pywebview_process.join(timeout=5)
+        frontend_process.join(timeout=5)
 
     print("Exiting...")
     sys.exit(0)
@@ -144,10 +123,6 @@ def run():
 
 if __name__ == "__main__":
     try:
-        DOTENV_PATH = resolve_path(".env.prod")
-        success = load_dotenv(DOTENV_PATH)
-        if not success:
-            raise ValueError("Failed to load .env.prod")  # noqa: TRY301
         run()
     except Exception as e:
         input(f"Error: {e}\nPress Enter to exit...\n")
