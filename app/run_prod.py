@@ -1,6 +1,8 @@
 import os
+import subprocess
 import sys
 from http.server import HTTPServer, SimpleHTTPRequestHandler
+from importlib import reload
 from multiprocessing import Event, Process, freeze_support, set_executable
 from pathlib import Path
 from typing import cast
@@ -10,8 +12,6 @@ import reflex.utils.exec as reflex_exec
 import reflex.utils.prerequisites as prerequisites
 import webview
 from dotenv import load_dotenv
-from reflex import constants
-from reflex.reflex import _run
 
 PYINSTALLER_DIR: str | None = getattr(sys, "_MEIPASS", None)
 WINDOW_TITLE = "My App"
@@ -35,21 +35,18 @@ def get_app_file():
 
 
 # Import rxconfig to ensure it is loaded
-import rxconfig  # noqa: E402, F401
+import rxconfig  # noqa: E402
 
 # Override prerequisites.assert_in_reflex_dir to avoid RuntimeError `rxconfig.py` not found
 prerequisites.assert_in_reflex_dir = lambda: None
 # Override prerequisites._check_app_name to avoid module not found error
 prerequisites._check_app_name = check_app_name
-
 # Override config.get_config to avoid reload config
 config.get_config = get_config
-
 # Override reflex_exec.get_app_file to avoid module not found error
 reflex_exec.get_app_file = get_app_file
 
-# Import app to ensure pyinstaller package the app correctly.
-import app  # noqa: E402, F401
+from app.run_backend import run_backend  # noqa: E402
 
 
 def resolve_path(relative_path: str, base: Path | str = ".") -> Path:
@@ -74,21 +71,6 @@ def run_frontend(stop_event):
     except Exception as e:
         print(f"Error running frontend: {e}")
         stop_event.set()
-
-
-def run_backend(stop_event):
-    try:
-        ENV_MODE = cast("str", os.environ.get("REFLEX_ENV_MODE"))
-        # reflex doesn't use 'REFLEX_ENV_MODE' environment variable.
-        _run(
-            env=constants.Env(ENV_MODE.lower()),
-            frontend=False,
-            backend=True,
-        )
-    except Exception as e:
-        print(f"Error running reflex backend: {e}")
-        stop_event.set()
-        raise
 
 
 def run_pywebview(stop_event):
@@ -117,16 +99,29 @@ def run_pywebview(stop_event):
         stop_event.set()
 
 
+def cleanup_process(process: subprocess.Popen, timeout: int = 5) -> None:
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
 def run():
     freeze_support()
     if getattr(sys, "frozen", False):
         set_executable(sys.executable)
+
+    reload(rxconfig)
+    reflex_config = get_config()
+
     stop_event = Event()
     frontend_process = Process(target=run_frontend, args=(stop_event,))
-    backend_process = Process(target=run_backend, args=(stop_event,))
     pywebview_process = Process(target=run_pywebview, args=(stop_event,))
 
-    backend_process.start()
+    backend_process = run_backend(reflex_config)
     frontend_process.start()
     pywebview_process.start()
 
@@ -134,16 +129,14 @@ def run():
         stop_event.wait()
     except KeyboardInterrupt:
         print("Keyboard interrupted")
-
-    if backend_process.is_alive():
-        backend_process.terminate()
-        backend_process.join()
-    if frontend_process.is_alive():
-        frontend_process.terminate()
-        frontend_process.join()
-    if pywebview_process.is_alive():
-        pywebview_process.terminate()
-        pywebview_process.join()
+    finally:
+        cleanup_process(backend_process)
+        if frontend_process.is_alive():
+            frontend_process.terminate()
+            frontend_process.join(timeout=5)
+        if pywebview_process.is_alive():
+            pywebview_process.terminate()
+            pywebview_process.join(timeout=5)
 
     print("Exiting...")
     sys.exit(0)

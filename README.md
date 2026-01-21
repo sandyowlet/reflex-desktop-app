@@ -165,8 +165,6 @@ The compiled application bundle will be available in the `dist/app` folder, read
 
 4. **Bundle Size**: A minimal demo typically packages to around 50MB. Reflex introduces many unnecessary libraries, so if you need to reduce the size, manually exclude unnecessary packages.
 
-5. **Known Issue**: Reflex starts a Gradle process during runtime that may not terminate properly.
-
 ## License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
