@@ -43,9 +43,9 @@ This repository provides a complete example of how to:
 
 Use this template as a starting point for your own Reflex desktop applications by modifying the source code in the `app/` directory.
 
-Current reflex version: 0.8.25
-Current pyinstaller version: 6.18.0
-Current pywebview version: 6.1
+- Current reflex version: 0.8.25
+- Current pyinstaller version: 6.18.0
+- Current pywebview version: 6.1
 
 ## Getting Started
 
