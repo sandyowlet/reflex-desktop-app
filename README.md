@@ -153,6 +153,40 @@ uv run pyinstaller build.spec -y --distpath=dist/app --workpath=dist/app/.build
 
 The compiled application bundle will be available in the `dist/app` folder, ready for distribution.
 
+## PyWebView Integration
+
+This template enables desktop-specific features like native file dialogs, window controls, and system interactions through PyWebView integration.
+
+### Available APIs
+
+The backend provides three APIs that can be called from JavaScript:
+
+- **`callWindowMethod(method, params)`** - Call any PyWebView window method
+- **`getWindowAttribute(name)`** - Get window attributes
+- **`setWindowAttribute(name, value)`** - Set window attributes
+
+### Usage in Reflex
+
+Use `rx.script` to define JavaScript functions and `rx.call_script` to call them:
+
+```javascript
+// Define JavaScript function
+const openFileDialog = `
+function openFileDialog() {
+    return window.pywebview.api.callWindowMethod("create_file_dialog");
+}
+`;
+
+// Use in component
+rx.script(openFileDialog),
+rx.button(
+    "Open File",
+    on_click=rx.call_script("openFileDialog()", callback=State.handle_result)
+)
+```
+
+This template provides a example of how to open a file dialog using PyWebView and get the selected file path, please refer to `app/main.py` for more details.
+
 ## Notes
 
 **Important notes for building and running:**
